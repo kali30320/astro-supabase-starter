@@ -1,0 +1,732 @@
+---
+import Layout from "../components/Layout.astro";
+---
+
+<Layout title="FutureFinance Simulator - Simulateur Financier IA">
+  <div class="min-h-screen py-6">
+    <!-- App Container (Mobile-like) -->
+    <div class="max-w-lg mx-auto bg-neutral-900 rounded-2xl shadow-2xl overflow-hidden border border-neutral-700">
+
+      <!-- App Header -->
+      <header class="bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-4">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 bg-white/20 rounded-full flex items-center justify-center">
+            <span class="text-xl">📊</span>
+          </div>
+          <div>
+            <h1 class="text-lg font-bold text-white">FutureFinance Simulator</h1>
+            <p class="text-xs text-emerald-100">Simulateur IA de projets financiers</p>
+          </div>
+        </div>
+      </header>
+
+      <!-- Chat/Content Area -->
+      <div id="app-content" class="h-[600px] overflow-y-auto p-4 space-y-4">
+        <!-- Messages will be inserted here dynamically -->
+      </div>
+
+      <!-- Input Area -->
+      <div id="input-area" class="border-t border-neutral-700 p-4 bg-neutral-850">
+        <!-- Dynamic input will be inserted here -->
+      </div>
+
+    </div>
+
+    <!-- Disclaimer -->
+    <p class="text-xs text-neutral-500 text-center mt-4 max-w-lg mx-auto px-4">
+      Ceci est une simulation ludique basee sur des tendances generales, pas un conseil financier professionnel. Consultez un expert pour des decisions reelles.
+    </p>
+  </div>
+</Layout>
+
+<script>
+  // ===== FutureFinance Simulator Core Logic =====
+
+  interface UserProfile {
+    age: number;
+    revenuMensuel: number;
+    epargne: number;
+    dettes: number;
+    toleranceRisque: number;
+    objectifs: string;
+    competences: string;
+  }
+
+  interface Choice {
+    id: number;
+    title: string;
+    category: string;
+    description: string;
+    coutInitial: string;
+    tempsRequis: string;
+    matchReason: string;
+    ressource: string;
+  }
+
+  // State
+  let currentStep = 0;
+  let userProfile: Partial<UserProfile> = {};
+  let generatedChoices: Choice[] = [];
+  let selectedChoice: Choice | null = null;
+
+  const questions = [
+    { key: 'age', question: "Quel est ton age ?", type: 'number', placeholder: 'Ex: 30' },
+    { key: 'revenuMensuel', question: "Quel est ton revenu mensuel net (en euros) ?", type: 'number', placeholder: 'Ex: 2500' },
+    { key: 'epargne', question: "Quelle est ton epargne disponible (en euros) ?", type: 'number', placeholder: 'Ex: 10000' },
+    { key: 'dettes', question: "As-tu des dettes en cours ? Si oui, combien (en euros) ?", type: 'number', placeholder: 'Ex: 5000 (ou 0)' },
+    { key: 'toleranceRisque', question: "Tolerance au risque de 1 a 10 ? (1=ultra-prudent, 10=aventureux)", type: 'range', min: 1, max: 10 },
+    { key: 'objectifs', question: "Quels sont tes objectifs financiers sur 1-5 ans ?", type: 'text', placeholder: 'Ex: Epargner 50k en 3 ans, lancer un side business...' },
+    { key: 'competences', question: "Quelles sont tes competences cles ?", type: 'text', placeholder: 'Ex: Marketing digital, developpement web, vente...' },
+  ];
+
+  // Financial calculation utilities
+  function calculateFutureValue(pv: number, rate: number, periods: number, pmt: number = 0): number {
+    // FV = PV*(1+r)^n + PMT*((1+r)^n-1)/r
+    const r = rate / 100;
+    if (r === 0) return pv + (pmt * periods);
+    const compound = Math.pow(1 + r, periods);
+    return pv * compound + pmt * ((compound - 1) / r);
+  }
+
+  function calculateROI(gains: number, costs: number): number {
+    return ((gains - costs) / costs) * 100;
+  }
+
+  function formatMoney(amount: number): string {
+    return new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(amount);
+  }
+
+  // DOM helpers
+  function getContentArea(): HTMLElement {
+    return document.getElementById('app-content')!;
+  }
+
+  function getInputArea(): HTMLElement {
+    return document.getElementById('input-area')!;
+  }
+
+  function scrollToBottom(): void {
+    const content = getContentArea();
+    setTimeout(() => content.scrollTop = content.scrollHeight, 100);
+  }
+
+  function addMessage(content: string, type: 'bot' | 'user' = 'bot'): void {
+    const contentArea = getContentArea();
+    const msgDiv = document.createElement('div');
+    msgDiv.className = type === 'bot'
+      ? 'bg-neutral-800 rounded-lg p-4 border-l-4 border-emerald-500'
+      : 'bg-emerald-700/30 rounded-lg p-3 ml-8 border border-emerald-600/50';
+    msgDiv.innerHTML = content;
+    contentArea.appendChild(msgDiv);
+    scrollToBottom();
+  }
+
+  function addTable(headers: string[], rows: string[][]): void {
+    const contentArea = getContentArea();
+    const tableDiv = document.createElement('div');
+    tableDiv.className = 'overflow-x-auto bg-neutral-800 rounded-lg border border-neutral-700';
+
+    let tableHTML = '<table class="w-full text-sm"><thead class="bg-neutral-700"><tr>';
+    headers.forEach(h => tableHTML += `<th class="px-3 py-2 text-left text-emerald-400">${h}</th>`);
+    tableHTML += '</tr></thead><tbody>';
+    rows.forEach(row => {
+      tableHTML += '<tr class="border-t border-neutral-700">';
+      row.forEach(cell => tableHTML += `<td class="px-3 py-2">${cell}</td>`);
+      tableHTML += '</tr>';
+    });
+    tableHTML += '</tbody></table>';
+
+    tableDiv.innerHTML = tableHTML;
+    contentArea.appendChild(tableDiv);
+    scrollToBottom();
+  }
+
+  function setInput(html: string): void {
+    getInputArea().innerHTML = html;
+  }
+
+  // Generate personalized choices based on profile
+  function generateChoices(profile: UserProfile): Choice[] {
+    const choices: Choice[] = [];
+    const risk = profile.toleranceRisque;
+    const savings = profile.epargne;
+    const income = profile.revenuMensuel;
+    const hasDebt = profile.dettes > 0;
+    const skills = profile.competences.toLowerCase();
+
+    // Investment choices based on risk tolerance
+    if (risk <= 4) {
+      choices.push({
+        id: 1,
+        title: "Livret A + Assurance-vie fonds euros",
+        category: "Investissement",
+        description: "Strategie ultra-securisee : maximiser Livret A (22 950 EUR plafond) puis assurance-vie fonds euros (~2% net).",
+        coutInitial: `${Math.min(savings * 0.5, 22950)} EUR initial`,
+        tempsRequis: "1h/mois",
+        matchReason: `Parfait pour ta tolerance ${risk}/10 - Capital garanti, liquidite totale.`,
+        ressource: "Boursorama, Fortuneo (frais 0%)"
+      });
+    }
+
+    if (risk >= 4 && risk <= 7) {
+      choices.push({
+        id: 2,
+        title: "ETF diversifies (World/S&P500)",
+        category: "Investissement",
+        description: "Investissement passif en trackers mondiaux. Rendement historique S&P500 : ~7%/an sur 20 ans (source: NYU Stern).",
+        coutInitial: `${Math.min(savings * 0.3, 500)} EUR pour commencer`,
+        tempsRequis: "2h/mois",
+        matchReason: `Ton profil ${risk}/10 permet une croissance stable avec volatilite moderee.`,
+        ressource: "Trade Republic, Degiro (frais < 1 EUR/ordre)"
+      });
+    }
+
+    if (risk >= 6) {
+      choices.push({
+        id: 3,
+        title: "Actions individuelles + Small caps",
+        category: "Investissement",
+        description: "Stock picking sur valeurs de croissance. Potentiel +15%/an mais volatilite elevee (-30% possible).",
+        coutInitial: `${Math.min(savings * 0.2, 2000)} EUR`,
+        tempsRequis: "5h/semaine",
+        matchReason: `Ton appetit pour le risque (${risk}/10) permet d'explorer des rendements superieurs.`,
+        ressource: "Interactive Brokers, Yahoo Finance pour analyse"
+      });
+    }
+
+    // Entrepreneuriat based on skills
+    if (skills.includes('market') || skills.includes('vente') || skills.includes('seo')) {
+      choices.push({
+        id: 4,
+        title: "Lancer un side-business e-commerce/affiliation",
+        category: "Entrepreneuriat",
+        description: "Monetiser tes competences marketing via dropshipping ou affiliation. Taux de succes startups : ~20% (CB Insights).",
+        coutInitial: "200-500 EUR (site + pub initiale)",
+        tempsRequis: "10-15h/semaine",
+        matchReason: `Tes competences "${profile.competences}" sont directement monetisables en ligne.`,
+        ressource: "Shopify, WordPress + WooCommerce, Amazon Associates"
+      });
+    }
+
+    if (skills.includes('dev') || skills.includes('code') || skills.includes('web')) {
+      choices.push({
+        id: 5,
+        title: "Freelance developpement/consulting tech",
+        category: "Travail",
+        description: "Missions freelance a 300-600 EUR/jour. Marche FR en croissance +8%/an (Malt 2024).",
+        coutInitial: "0 EUR (juste temps)",
+        tempsRequis: "Variable selon objectif",
+        matchReason: `Tes competences tech permettent un TJM eleve sans investissement initial.`,
+        ressource: "Malt, Comet, LinkedIn"
+      });
+    }
+
+    // Debt repayment if applicable
+    if (hasDebt && profile.dettes > income) {
+      choices.push({
+        id: 6,
+        title: "Strategie avalanche de dette",
+        category: "Optimisation",
+        description: "Rembourser les dettes au taux le plus eleve en priorite. Economie potentielle : des centaines d'euros d'interets.",
+        coutInitial: `${Math.round(income * 0.2)} EUR/mois dedies`,
+        tempsRequis: "2h/mois (suivi)",
+        matchReason: `Tes ${formatMoney(profile.dettes)} de dettes coutent plus que les rendements d'investissement.`,
+        ressource: "Calculateur dette: undebt.it"
+      });
+    }
+
+    // Career optimization
+    choices.push({
+      id: 7,
+      title: "Negociation salariale / montee en competences",
+      category: "Travail",
+      description: "Formation certifiante + negociation. Augmentation moyenne post-formation : +10-20% (INSEE).",
+      coutInitial: "0-2000 EUR (selon formation)",
+      tempsRequis: "5h/semaine pendant 3-6 mois",
+      matchReason: `A ${profile.age} ans avec ${formatMoney(income)}/mois, une augmentation de 15% = +${formatMoney(income * 0.15 * 12)}/an.`,
+      ressource: "OpenClassrooms, Coursera, CPF"
+    });
+
+    return choices.slice(0, 5); // Return max 5 choices
+  }
+
+  // Generate scenario simulation
+  function generateScenarioSimulation(choice: Choice, profile: UserProfile): void {
+    addMessage(`<strong class="text-emerald-400">Choix Selectionne : ${choice.title}</strong><br><span class="text-neutral-400">${choice.category}</span>`);
+
+    const monthlySavings = Math.round(profile.revenuMensuel * 0.15);
+    const initialInvest = profile.epargne * 0.3;
+
+    // Different projections based on choice type
+    let scenarios: {milestone: string, optimiste: string, prudent: string, calculateur: string}[] = [];
+
+    if (choice.category === "Investissement") {
+      const rate_opt = 10;
+      const rate_pru = 3;
+      const rate_cal = 7;
+
+      scenarios = [
+        {
+          milestone: "Mois 1",
+          optimiste: `<strong>Demarrage fort</strong><br>Premier investissement de ${formatMoney(initialInvest)}. Marche haussier : +2%.<br><span class="text-emerald-400">Gains : +${formatMoney(initialInvest * 0.02)}</span>`,
+          prudent: `<strong>Prudence requise</strong><br>Marche volatil. Risque correction -5%.<br><span class="text-amber-400">Risque : 25% de baisse initiale</span>`,
+          calculateur: `<strong>Baseline</strong><br>Capital initial : ${formatMoney(initialInvest)}<br>Ajout mensuel : ${formatMoney(monthlySavings)}<br>Valeur M1 : ${formatMoney(initialInvest + monthlySavings)}`
+        },
+        {
+          milestone: "Mois 3",
+          optimiste: `<strong>Momentum positif</strong><br>Portefeuille +8% YTD. Diversification efficace.<br><span class="text-emerald-400">Valeur : ${formatMoney(calculateFutureValue(initialInvest, rate_opt/4, 1, monthlySavings * 3))}</span>`,
+          prudent: `<strong>Volatilite</strong><br>Correction de marche possible (-10%). Tenir la strategie.<br><span class="text-amber-400">Pire cas : ${formatMoney(initialInvest * 0.9 + monthlySavings * 3)}</span>`,
+          calculateur: `<strong>Projection 3 mois</strong><br>FV = ${formatMoney(initialInvest)}*(1+7%/12)^3 + ${formatMoney(monthlySavings)}*3<br>= ${formatMoney(calculateFutureValue(initialInvest, rate_cal/4, 1, monthlySavings * 3))}`
+        },
+        {
+          milestone: "Mois 6",
+          optimiste: `<strong>Croissance solide</strong><br>Bull market confirme. ETF +12%.<br><span class="text-emerald-400">Portefeuille : ${formatMoney(calculateFutureValue(initialInvest, rate_opt/2, 1, monthlySavings * 6))}</span>`,
+          prudent: `<strong>Incertitudes</strong><br>Inflation persistante. Rendements reels reduits.<br><span class="text-amber-400">Scenario recession : +1% seulement</span>`,
+          calculateur: `<strong>Calcul semestriel</strong><br>Valeur projetee (7% annualise) :<br>${formatMoney(calculateFutureValue(initialInvest, rate_cal/2, 1, monthlySavings * 6))}`
+        },
+        {
+          milestone: "Mois 12",
+          optimiste: `<strong>Excellente annee</strong><br>S&P500 +15%. Ton portefeuille suit.<br><span class="text-emerald-400">Net worth : ${formatMoney(calculateFutureValue(initialInvest, rate_opt, 1, monthlySavings * 12))}</span>`,
+          prudent: `<strong>Annee difficile</strong><br>Marche bear (-15%). Mais DCA protege.<br><span class="text-amber-400">Valeur : ${formatMoney(calculateFutureValue(initialInvest, -5, 1, monthlySavings * 12))}</span>`,
+          calculateur: `<strong>Bilan annuel</strong><br>Capital investi : ${formatMoney(initialInvest + monthlySavings * 12)}<br>Valeur @ 7% : ${formatMoney(calculateFutureValue(initialInvest, rate_cal, 1, monthlySavings * 12))}<br>Gain : +${formatMoney(calculateFutureValue(initialInvest, rate_cal, 1, monthlySavings * 12) - initialInvest - monthlySavings * 12)}`
+        },
+        {
+          milestone: "Mois 24",
+          optimiste: `<strong>Objectif atteint !</strong><br>Marche haussier prolonge. Interet compose accelere.<br><span class="text-emerald-400">Portefeuille final : ${formatMoney(calculateFutureValue(initialInvest, rate_opt * 2, 1, monthlySavings * 24))}</span><br>Tu as bati une base solide !`,
+          prudent: `<strong>Resilience testee</strong><br>2 corrections traversees. Strategie tenue.<br><span class="text-amber-400">Valeur conservatrice : ${formatMoney(calculateFutureValue(initialInvest, rate_pru * 2, 1, monthlySavings * 24))}</span><br>Probabilite succes : 75%`,
+          calculateur: `<strong>ROI Final</strong><br>FV = ${formatMoney(initialInvest)}*(1.07)^2 + PMT*((1.07)^2-1)/0.07<br>= ${formatMoney(calculateFutureValue(initialInvest, rate_cal * 2, 1, monthlySavings * 24))}<br><strong>ROI : ${calculateROI(calculateFutureValue(initialInvest, rate_cal * 2, 1, monthlySavings * 24), initialInvest + monthlySavings * 24).toFixed(1)}%</strong>`
+        }
+      ];
+    } else if (choice.category === "Entrepreneuriat") {
+      const monthlyRevPotential = profile.revenuMensuel * 0.3;
+
+      scenarios = [
+        {
+          milestone: "Mois 1",
+          optimiste: `<strong>Lancement reussi</strong><br>Site en ligne, premiers visiteurs. 50 visites/jour.<br><span class="text-emerald-400">Potentiel : marche identifie</span>`,
+          prudent: `<strong>Debut laborieux</strong><br>80% des side-business echouent a ce stade.<br><span class="text-amber-400">Risque : 0 EUR revenus M1</span>`,
+          calculateur: `<strong>Investissement initial</strong><br>Cout setup : -500 EUR<br>Revenus M1 : 0 EUR<br>Balance : -500 EUR`
+        },
+        {
+          milestone: "Mois 3",
+          optimiste: `<strong>Premieres ventes !</strong><br>10-20 ventes, validation du concept.<br><span class="text-emerald-400">CA : ${formatMoney(monthlyRevPotential * 0.3)}</span>`,
+          prudent: `<strong>Traction lente</strong><br>SEO prend 6+ mois. Pub couteuse.<br><span class="text-amber-400">CA realiste : ${formatMoney(monthlyRevPotential * 0.1)}</span>`,
+          calculateur: `<strong>Metriques M3</strong><br>CAC estime : 15 EUR<br>Panier moyen : 45 EUR<br>Marge : 30%<br>Point mort : 50 ventes/mois`
+        },
+        {
+          milestone: "Mois 6",
+          optimiste: `<strong>Croissance organique</strong><br>SEO commence a payer. 200 visites/jour.<br><span class="text-emerald-400">CA mensuel : ${formatMoney(monthlyRevPotential)}</span>`,
+          prudent: `<strong>Plateau</strong><br>Competition feroce. Marges compressees.<br><span class="text-amber-400">CA : ${formatMoney(monthlyRevPotential * 0.4)}</span>`,
+          calculateur: `<strong>P&L M6</strong><br>CA cumule : ${formatMoney(monthlyRevPotential * 3)}<br>Couts : ${formatMoney(1500)}<br>Net : ${formatMoney(monthlyRevPotential * 3 - 1500)}`
+        },
+        {
+          milestone: "Mois 12",
+          optimiste: `<strong>Business viable</strong><br>CA stable, processus automatises.<br><span class="text-emerald-400">Revenu passif : ${formatMoney(monthlyRevPotential * 1.5)}/mois</span>`,
+          prudent: `<strong>Survie</strong><br>Break-even atteint. Mais temps investi eleve.<br><span class="text-amber-400">ROI temps : faible</span>`,
+          calculateur: `<strong>Bilan 12 mois</strong><br>CA total : ${formatMoney(monthlyRevPotential * 8)}<br>Couts totaux : ${formatMoney(3000)}<br>Profit net : ${formatMoney(monthlyRevPotential * 8 - 3000)}`
+        },
+        {
+          milestone: "Mois 24",
+          optimiste: `<strong>Succes confirme !</strong><br>Multi-canal, equipe VA. Scale en cours.<br><span class="text-emerald-400">Revenu : ${formatMoney(monthlyRevPotential * 3)}/mois</span><br>Liberte financiere en vue !`,
+          prudent: `<strong>Realite entrepreneuriale</strong><br>1 business sur 5 survit 2 ans.<br><span class="text-amber-400">Probabilite succes : 20%</span><br>Plan B necessaire.`,
+          calculateur: `<strong>ROI 24 mois</strong><br>Investissement : ${formatMoney(5000)} + 800h<br>Gains si succes : ${formatMoney(monthlyRevPotential * 24)}<br>Esperance : ${formatMoney(monthlyRevPotential * 24 * 0.2)}<br>ROI attendu : ${((monthlyRevPotential * 24 * 0.2 - 5000) / 5000 * 100).toFixed(0)}%`
+        }
+      ];
+    } else {
+      // Career/Work path
+      const potentialRaise = profile.revenuMensuel * 0.15;
+
+      scenarios = [
+        {
+          milestone: "Mois 1",
+          optimiste: `<strong>Objectif clair</strong><br>Formation identifiee, inscription faite.<br><span class="text-emerald-400">Investissement en soi lance</span>`,
+          prudent: `<strong>Engagement requis</strong><br>60% abandonnent les formations.<br><span class="text-amber-400">Risque : procrastination</span>`,
+          calculateur: `<strong>Cout formation</strong><br>Investissement : -1500 EUR (ou CPF)<br>Temps : 20h/mois<br>ROI attendu si completion : +15% salaire`
+        },
+        {
+          milestone: "Mois 3",
+          optimiste: `<strong>Competences acquises</strong><br>50% formation terminee. Projets perso en cours.<br><span class="text-emerald-400">Confiance : +1</span>`,
+          prudent: `<strong>Difficultes</strong><br>Equilibre vie pro/formation difficile.<br><span class="text-amber-400">Risque abandon : 30%</span>`,
+          calculateur: `<strong>Progression</strong><br>Heures investies : 60h<br>Cout opportunite : ${formatMoney(60 * 20)}<br>Certification : 50%`
+        },
+        {
+          milestone: "Mois 6",
+          optimiste: `<strong>Certification obtenue !</strong><br>LinkedIn mis a jour. Recruteurs interessés.<br><span class="text-emerald-400">Offres : +3 opportunites</span>`,
+          prudent: `<strong>Marche competitif</strong><br>Certification ≠ emploi garanti.<br><span class="text-amber-400">Delai embauche moyen : 3-6 mois</span>`,
+          calculateur: `<strong>Valeur marche</strong><br>Salaire actuel : ${formatMoney(profile.revenuMensuel)}<br>Salaire cible : ${formatMoney(profile.revenuMensuel * 1.15)}<br>Delta annuel : +${formatMoney(potentialRaise * 12)}`
+        },
+        {
+          milestone: "Mois 12",
+          optimiste: `<strong>Promotion/nouveau poste</strong><br>Negociation reussie : +20% !<br><span class="text-emerald-400">Nouveau salaire : ${formatMoney(profile.revenuMensuel * 1.2)}/mois</span>`,
+          prudent: `<strong>Patience requise</strong><br>Augmentation obtenue : +8%.<br><span class="text-amber-400">Salaire : ${formatMoney(profile.revenuMensuel * 1.08)}/mois</span>`,
+          calculateur: `<strong>ROI formation</strong><br>Cout : 1500 EUR + 120h<br>Gain annuel : +${formatMoney(potentialRaise * 12)}<br>ROI : ${((potentialRaise * 12 - 1500) / 1500 * 100).toFixed(0)}%`
+        },
+        {
+          milestone: "Mois 24",
+          optimiste: `<strong>Carriere acceleree</strong><br>2eme promotion. Expert reconnu.<br><span class="text-emerald-400">Salaire : ${formatMoney(profile.revenuMensuel * 1.4)}/mois</span><br>+${formatMoney((profile.revenuMensuel * 0.4) * 12)}/an vs depart`,
+          prudent: `<strong>Progression standard</strong><br>+12% sur 2 ans (INSEE moyenne).<br><span class="text-amber-400">Salaire : ${formatMoney(profile.revenuMensuel * 1.12)}/mois</span>`,
+          calculateur: `<strong>Bilan 24 mois</strong><br>Gains cumules vs baseline :<br>Optimiste : +${formatMoney(potentialRaise * 18)}<br>Realiste : +${formatMoney(potentialRaise * 0.6 * 18)}<br>Probabilite augmentation >10% : 65% (si formation completee)`
+        }
+      ];
+    }
+
+    // Display scenario table
+    setTimeout(() => {
+      const contentArea = getContentArea();
+      const tableDiv = document.createElement('div');
+      tableDiv.className = 'overflow-x-auto bg-neutral-800 rounded-lg border border-neutral-700 mt-4';
+
+      let tableHTML = `
+        <table class="w-full text-xs">
+          <thead class="bg-neutral-700">
+            <tr>
+              <th class="px-2 py-2 text-left text-neutral-300 w-16">Etape</th>
+              <th class="px-2 py-2 text-left text-emerald-400">Optimiste</th>
+              <th class="px-2 py-2 text-left text-amber-400">Prudent</th>
+              <th class="px-2 py-2 text-left text-blue-400">Calculateur</th>
+            </tr>
+          </thead>
+          <tbody>
+      `;
+
+      scenarios.forEach(s => {
+        tableHTML += `
+          <tr class="border-t border-neutral-700 align-top">
+            <td class="px-2 py-2 font-bold text-neutral-400">${s.milestone}</td>
+            <td class="px-2 py-2">${s.optimiste}</td>
+            <td class="px-2 py-2">${s.prudent}</td>
+            <td class="px-2 py-2">${s.calculateur}</td>
+          </tr>
+        `;
+      });
+
+      tableHTML += '</tbody></table>';
+      tableDiv.innerHTML = tableHTML;
+      contentArea.appendChild(tableDiv);
+      scrollToBottom();
+
+      // Add impacts and recommendation
+      setTimeout(() => generateRecommendation(choice, profile, scenarios), 500);
+    }, 300);
+  }
+
+  function generateRecommendation(choice: Choice, profile: UserProfile, scenarios: any[]): void {
+    const score = Math.min(10, Math.round(5 + (10 - Math.abs(profile.toleranceRisque - 5)) * 0.3 + (profile.epargne > 10000 ? 1 : 0) + (profile.dettes === 0 ? 1 : 0)));
+
+    addMessage(`
+      <div class="space-y-3">
+        <h3 class="text-emerald-400 font-bold">Impacts Globaux</h3>
+        <div class="bg-neutral-900 p-3 rounded">
+          <p class="font-bold mb-2">Plan d'action ideal :</p>
+          <ol class="list-decimal list-inside space-y-1 text-sm">
+            <li>Mois 1 : Allouer ${formatMoney(profile.revenuMensuel * 0.15)}/mois d'epargne automatique</li>
+            <li>Mois 1-3 : Executer l'action "${choice.title}" via ${choice.ressource}</li>
+            <li>Mois 6+ : Rebalancer selon performance et objectifs</li>
+          </ol>
+        </div>
+        <div class="bg-neutral-900 p-3 rounded">
+          <p class="font-bold mb-2">Risques a mitiger :</p>
+          <ul class="list-disc list-inside space-y-1 text-sm text-amber-300">
+            <li>Ne jamais investir l'epargne de securite (3-6 mois de depenses)</li>
+            <li>Diversifier : ne pas mettre >30% sur un seul actif</li>
+            <li>Revoir la strategie tous les 6 mois</li>
+          </ul>
+        </div>
+        <div class="bg-emerald-900/30 border border-emerald-600 p-3 rounded">
+          <p class="font-bold text-emerald-400">Recommandation Globale</p>
+          <p class="text-sm mt-1">Meilleur choix pour ton profil : <strong>${choice.title}</strong></p>
+          <p class="text-sm">Raison : ${choice.matchReason}</p>
+          <p class="text-sm mt-2"><strong>Score alignement objectifs : ${score}/10</strong></p>
+        </div>
+      </div>
+    `);
+
+    // Offer debate mode
+    setTimeout(() => {
+      addMessage(`
+        <p class="text-sm text-neutral-400">Souhaites-tu voir le <strong class="text-emerald-400">mode debat</strong> entre les 3 experts ?</p>
+      `);
+      setInput(`
+        <div class="flex gap-2">
+          <button onclick="showDebate()" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white py-2 px-4 rounded-lg font-medium transition">
+            Voir le debat
+          </button>
+          <button onclick="showFinalOptions()" class="flex-1 bg-neutral-700 hover:bg-neutral-600 text-white py-2 px-4 rounded-lg font-medium transition">
+            Nouvelle simulation
+          </button>
+        </div>
+      `);
+    }, 500);
+  }
+
+  // Debate mode
+  (window as any).showDebate = function(): void {
+    if (!selectedChoice) return;
+
+    addMessage(`<span class="text-neutral-400">Mode debat active</span>`, 'user');
+
+    setTimeout(() => {
+      addMessage(`
+        <div class="space-y-3 text-sm">
+          <h3 class="text-emerald-400 font-bold">Debat des Experts</h3>
+
+          <div class="bg-emerald-900/20 border-l-4 border-emerald-500 p-3 rounded-r">
+            <p class="font-bold text-emerald-400">Expert Optimiste :</p>
+            <p>"${selectedChoice!.title} est clairement le meilleur choix ! Avec les tendances actuelles, on peut viser +15-20% de gains. Le marche recompense ceux qui agissent. Ton profil montre que tu es pret a saisir cette opportunite. Fonce !"</p>
+          </div>
+
+          <div class="bg-amber-900/20 border-l-4 border-amber-500 p-3 rounded-r">
+            <p class="font-bold text-amber-400">Expert Prudent :</p>
+            <p>"Attention a l'exces d'optimisme. Les statistiques montrent que 70-80% echouent ou sous-performent. Il faut un plan B solide, une reserve de securite, et accepter que ca peut prendre 2-3x plus de temps que prevu. La patience est cle."</p>
+          </div>
+
+          <div class="bg-blue-900/20 border-l-4 border-blue-500 p-3 rounded-r">
+            <p class="font-bold text-blue-400">Expert Calculateur :</p>
+            <p>"Les deux ont raison partiellement. Mathematiquement, l'esperance est positive SI execution disciplinee. ROI attendu : 7-12% annualise historiquement. La variance est elevee, donc position sizing crucial. Recommandation : commencer petit, augmenter si les metriques suivent."</p>
+          </div>
+
+          <div class="bg-neutral-900 p-3 rounded border border-neutral-600">
+            <p class="font-bold">Verdict consensuel :</p>
+            <p class="text-sm mt-1">Commencer avec 20-30% de l'allocation prevue. Augmenter progressivement si resultats positifs a M3. Toujours garder 6 mois de depenses en liquidites. Review trimestriel obligatoire.</p>
+          </div>
+        </div>
+      `);
+
+      setTimeout(() => showFinalOptions(), 500);
+    }, 300);
+  };
+
+  function showFinalOptions(): void {
+    setInput(`
+      <div class="space-y-2">
+        <button onclick="simulateAnotherChoice()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-2 px-4 rounded-lg font-medium transition">
+          Simuler un autre choix
+        </button>
+        <button onclick="restartSimulation()" class="w-full bg-neutral-700 hover:bg-neutral-600 text-white py-2 px-4 rounded-lg font-medium transition">
+          Nouvelle simulation (nouveau profil)
+        </button>
+      </div>
+    `);
+  }
+
+  (window as any).simulateAnotherChoice = function(): void {
+    addMessage(`<span class="text-neutral-400">Retour aux choix...</span>`, 'user');
+    setTimeout(() => displayChoices(), 300);
+  };
+
+  (window as any).restartSimulation = function(): void {
+    currentStep = 0;
+    userProfile = {};
+    generatedChoices = [];
+    selectedChoice = null;
+    getContentArea().innerHTML = '';
+    startSimulation();
+  };
+
+  // Display choices
+  function displayChoices(): void {
+    addMessage(`
+      <p class="font-bold text-emerald-400">Choix Personnalises pour ton Profil</p>
+      <p class="text-sm text-neutral-400">Base sur ton profil, voici tes meilleures options :</p>
+    `);
+
+    generatedChoices.forEach((choice, index) => {
+      setTimeout(() => {
+        const contentArea = getContentArea();
+        const choiceDiv = document.createElement('div');
+        choiceDiv.className = 'bg-neutral-800 border border-neutral-700 rounded-lg p-3 hover:border-emerald-500 transition cursor-pointer';
+        choiceDiv.onclick = () => selectChoice(choice);
+        choiceDiv.innerHTML = `
+          <div class="flex justify-between items-start mb-2">
+            <span class="text-xs bg-emerald-600/30 text-emerald-400 px-2 py-0.5 rounded">${choice.category}</span>
+            <span class="text-xs text-neutral-500">#${choice.id}</span>
+          </div>
+          <h4 class="font-bold text-white mb-1">${choice.title}</h4>
+          <p class="text-xs text-neutral-400 mb-2">${choice.description}</p>
+          <div class="flex gap-4 text-xs">
+            <span class="text-emerald-400">Cout : ${choice.coutInitial}</span>
+            <span class="text-blue-400">Temps : ${choice.tempsRequis}</span>
+          </div>
+          <p class="text-xs text-amber-300 mt-2 italic">${choice.matchReason}</p>
+          <p class="text-xs text-neutral-500 mt-1">Ressource : ${choice.ressource}</p>
+        `;
+        contentArea.appendChild(choiceDiv);
+        scrollToBottom();
+      }, index * 200);
+    });
+
+    setTimeout(() => {
+      setInput(`<p class="text-sm text-neutral-400 text-center">Clique sur un choix pour lancer la simulation detaillee</p>`);
+    }, generatedChoices.length * 200 + 100);
+  }
+
+  function selectChoice(choice: Choice): void {
+    selectedChoice = choice;
+    addMessage(`<span class="text-emerald-400">Choix selectionne : ${choice.title}</span>`, 'user');
+    setInput(`<p class="text-sm text-neutral-400 text-center animate-pulse">Generation des scenarios en cours...</p>`);
+    setTimeout(() => generateScenarioSimulation(choice, userProfile as UserProfile), 500);
+  }
+
+  // Question flow
+  function askQuestion(): void {
+    if (currentStep >= questions.length) {
+      showProfileSummary();
+      return;
+    }
+
+    const q = questions[currentStep];
+    addMessage(`<p class="font-medium">${q.question}</p>`);
+
+    if (q.type === 'range') {
+      setInput(`
+        <div class="space-y-2">
+          <div class="flex justify-between text-xs text-neutral-400">
+            <span>1 - Ultra-prudent</span>
+            <span>10 - Aventureux</span>
+          </div>
+          <input type="range" id="risk-slider" min="1" max="10" value="5"
+            class="w-full h-2 bg-neutral-700 rounded-lg appearance-none cursor-pointer accent-emerald-500">
+          <p class="text-center text-2xl font-bold text-emerald-400" id="risk-value">5</p>
+          <button onclick="submitRisk()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-2 px-4 rounded-lg font-medium transition">
+            Confirmer
+          </button>
+        </div>
+      `);
+
+      const slider = document.getElementById('risk-slider') as HTMLInputElement;
+      const valueDisplay = document.getElementById('risk-value')!;
+      slider.addEventListener('input', () => {
+        valueDisplay.textContent = slider.value;
+      });
+    } else {
+      setInput(`
+        <div class="flex gap-2">
+          <input type="${q.type}" id="user-input" placeholder="${q.placeholder}"
+            class="flex-1 bg-neutral-700 border border-neutral-600 rounded-lg px-4 py-2 text-white focus:outline-none focus:border-emerald-500"
+            onkeypress="if(event.key==='Enter')submitAnswer()">
+          <button onclick="submitAnswer()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg transition">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path></svg>
+          </button>
+        </div>
+      `);
+      document.getElementById('user-input')?.focus();
+    }
+  }
+
+  (window as any).submitAnswer = function(): void {
+    const input = document.getElementById('user-input') as HTMLInputElement;
+    const value = input.value.trim();
+    if (!value) return;
+
+    const q = questions[currentStep];
+    addMessage(value, 'user');
+
+    if (q.type === 'number') {
+      (userProfile as any)[q.key] = parseFloat(value) || 0;
+    } else {
+      (userProfile as any)[q.key] = value;
+    }
+
+    currentStep++;
+    setTimeout(askQuestion, 300);
+  };
+
+  (window as any).submitRisk = function(): void {
+    const slider = document.getElementById('risk-slider') as HTMLInputElement;
+    const value = parseInt(slider.value);
+    addMessage(`${value}/10`, 'user');
+    userProfile.toleranceRisque = value;
+    currentStep++;
+    setTimeout(askQuestion, 300);
+  };
+
+  function showProfileSummary(): void {
+    const p = userProfile as UserProfile;
+
+    addMessage(`<p class="font-bold text-emerald-400">Parfait ! Voici ton profil :</p>`);
+
+    setTimeout(() => {
+      addTable(
+        ['Aspect', 'Details'],
+        [
+          ['Age / Revenu', `${p.age} ans / ${formatMoney(p.revenuMensuel)}/mois`],
+          ['Epargne / Dettes', `${formatMoney(p.epargne)} / ${formatMoney(p.dettes)}`],
+          ['Tolerance Risque', `${p.toleranceRisque}/10`],
+          ['Objectifs', p.objectifs],
+          ['Competences', p.competences]
+        ]
+      );
+
+      setTimeout(() => {
+        // Calculate key metrics
+        const capaciteEpargneMensuelle = Math.round(p.revenuMensuel * 0.2);
+        const netWorthActuel = p.epargne - p.dettes;
+
+        addMessage(`
+          <div class="space-y-2 text-sm">
+            <p><strong>Analyse rapide :</strong></p>
+            <ul class="list-disc list-inside text-neutral-300">
+              <li>Capacite d'epargne estimee : <span class="text-emerald-400">${formatMoney(capaciteEpargneMensuelle)}/mois</span> (20% du revenu)</li>
+              <li>Net worth actuel : <span class="${netWorthActuel >= 0 ? 'text-emerald-400' : 'text-red-400'}">${formatMoney(netWorthActuel)}</span></li>
+              <li>Profil risque : <span class="text-amber-400">${p.toleranceRisque <= 3 ? 'Conservateur' : p.toleranceRisque <= 6 ? 'Modere' : 'Dynamique'}</span></li>
+            </ul>
+          </div>
+        `);
+
+        setTimeout(() => {
+          addMessage(`<p class="text-neutral-400">Generation de tes choix personnalises en cours...</p>`);
+          setInput(`<p class="text-sm text-neutral-400 text-center animate-pulse">Analyse du profil...</p>`);
+
+          // Generate choices
+          generatedChoices = generateChoices(p);
+
+          setTimeout(() => displayChoices(), 1000);
+        }, 500);
+      }, 300);
+    }, 200);
+  }
+
+  // Start simulation
+  function startSimulation(): void {
+    addMessage(`
+      <div class="space-y-2">
+        <p>Bienvenue sur <strong class="text-emerald-400">FutureFinance Simulator</strong> !</p>
+        <p class="text-sm text-neutral-300">Je suis ton IA experte en simulations financieres. Je vais t'aider a explorer tes projets de vie : <strong>carriere</strong>, <strong>investissements</strong> et <strong>entrepreneuriat</strong>.</p>
+        <p class="text-sm text-neutral-400">Repondons d'abord a quelques questions pour personnaliser ta simulation...</p>
+      </div>
+    `);
+
+    setTimeout(askQuestion, 800);
+  }
+
+  // Initialize on load
+  document.addEventListener('DOMContentLoaded', startSimulation);
+</script>
+
+<style>
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #10b981;
+    cursor: pointer;
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #10b981;
+    cursor: pointer;
+    border: none;
+  }
+  .animate-pulse {
+    animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: .5; }
+  }
+</style>
+</Layout>
