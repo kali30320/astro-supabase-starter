@@ -10,7 +10,7 @@ if (!id) {
   throw new Error("No framework id provided");
 }
 
-// Fetch pet data from Supabase if connection is set up
+// Fetch framework data from Supabase if connection is set up
 let framework;
 if (supabase) {
   const { data, error } = await supabase
